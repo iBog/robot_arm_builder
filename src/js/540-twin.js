@@ -236,11 +236,18 @@ function twinAdopted() {
   twin.lastArm = null; twin.lastPose = null; // если состав свой — он и поза уйдут соседям
 }
 
+/* ---- язык интерфейса устройств: set_lang при подключении и при смене языка страницы.
+        Только подписи на экранах контроллеров — типы и поля сообщений от языка не зависят.
+        Без source:'3d' — хаб пересылает его железу (соседние страницы его игнорируют). ---- */
+function twinLangMessage() { return { type: 'set_lang', lang }; }
+function twinLangChanged() { if (twin.links.length) twinBroadcast(twinLangMessage()); }
+
 /* ---- каналы ---- */
 function twinAddLink(link) {
   twin.links.push(link);
   twinLog('•', t('twinLinked', link.name));
   twinRenderStatus();
+  twinReply(link, twinLangMessage());
   if (link.kind === 'ws') {
     /* представиться; соседи ответят peer со своим составом, без ответа комната наша */
     twin.adopted = false;
@@ -470,6 +477,7 @@ function twinApply(msg, link) {
       }
       break;
     }
+    case 'set_lang': break; // для экранов устройств; язык страницы — свой переключатель
     case 'error': break; // уже в журнале
     default: throw new Error(`unknown type "${type}"`);
   }

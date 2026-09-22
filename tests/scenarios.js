@@ -598,6 +598,7 @@ const hashStr = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) { 
     const fake2 = { kind: 'serial', name: 'test2', send: t => sent2.push(JSON.parse(t)), close() {} };
     twinAddLink(fake);
     expect(sent.some(m => m.type === 'hello' && m.peer === twin.me.peer && m.source === '3d') && !twin.adopted, 'новому WebSocket-каналу — hello, состав комнаты ещё не решён');
+    expect(sent.some(m => m.type === 'set_lang' && m.lang === lang && m.source === undefined), 'новому каналу — set_lang с языком страницы (без source: хаб пересылает железу)');
     expect(twinStatus.classList.contains('on') && document.querySelector('#tabs button[data-tab="twinarea"]').classList.contains('linked'), 'статус и точка на вкладке');
     twinHandle('{"type":"peer","peer":"room0001","name":"Room","components":[]}', fake);
     expect(twin.adopted && sent.some(m => m.type === 'arm' && m.peer === twin.me.peer && m.components.length === 5), 'комната пуста — свой состав ушёл соседям');
@@ -645,6 +646,13 @@ const hashStr = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) { 
     twinHandle('{"type":"ik","id":"k","target":[0.5,1.2,0.3]}', fake);
     const ik = sent.find(m => m.type === 'ik_result');
     expect(ik && ik.id === 'k' && typeof ik.reached === 'boolean' && ik.tip.length === 3, `ik: ответ ${ik && JSON.stringify(ik)}`);
+    sent.length = 0;
+    const langWas = lang;
+    setLang(langWas === 'ru' ? 'en' : 'ru');
+    expect(sent.some(m => m.type === 'set_lang' && m.lang === lang), 'смена языка страницы → set_lang во все каналы');
+    twinHandle('{"type":"set_lang","lang":"ru","id":"L"}', fake);
+    expect(!sent.some(m => m.type === 'error' && m.id === 'L'), 'входящий set_lang (от соседа) — не ошибка, язык страницы не меняет');
+    setLang(langWas);
     twinHandle('{"type":"nope","id":"e"}', fake);
     expect(sent.some(m => m.type === 'error' && m.id === 'e'), 'неизвестный тип → error с тем же id');
     twinHandle('{"type":"set_arm","id":"a","components":[{"type":"yaw","angle":0},{"type":"gripper","open":20}]}', fake);

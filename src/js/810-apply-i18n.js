@@ -83,6 +83,7 @@ function setLang(l) {
   applyI18n();
   renderPanel();
   updateBOM();
+  twinLangChanged(); // экраны контроллеров (USB / хаб) переключаются вместе со страницей
 }
 
 for (const b of document.querySelectorAll('#langSw button')) {
