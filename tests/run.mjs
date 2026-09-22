@@ -4,7 +4,7 @@
    node tests/run.mjs pick drill     — выбранные
    node tests/run.mjs golden --update — перезаписать tests/golden.json
    --shot — сохранить скриншот сценария в tests/out/
-   Требуется Chrome (переменная CHROME или стандартный путь) и доступ к CDN three.js.
+   Требуется Chrome (переменная CHROME или стандартный путь); сеть не нужна — three.js в vendor/.
 
    Как это работает: копия index.html в tests/out/ (ссылки на src/ перенаправлены),
    в которой src/js/900-main.js подменён копией с кодом сценария, вставленным после
@@ -52,7 +52,7 @@ if (mainSrc.split(anchor).length !== 2) { console.error(`якорь старта
 const bundle = flags.has('--bundle') ? buildBundle() : null;
 if (bundle && bundle.split(anchor).length !== 2) { console.error('якорь старта не найден в сборке'); process.exit(2); }
 /* модульная страница: копия index.html рядом с тестовыми файлами, src/ — на два уровня выше */
-const page = readIndex().html.replace(/(href|src)="src\//g, '$1="../../src/').replace(/'src\/js\//g, "'../../src/js/");
+const page = readIndex().html.replace(/(href|src)="(src|vendor)\//g, '$1="../../$2/').replace(/'src\/js\//g, "'../../src/js/");
 const goldenPath = path.join(here, 'golden.json');
 const golden = fs.existsSync(goldenPath) ? fs.readFileSync(goldenPath, 'utf8') : 'null';
 

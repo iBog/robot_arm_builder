@@ -78,8 +78,8 @@ but needs a linear rail and one more motor.
 
 ## Getting started
 
-Open `index.html` in a browser. The only thing you need an internet connection for is the three.js
-CDN (jsdelivr).
+Open `index.html` in a browser — double-click is enough, no server and no internet connection:
+three.js is bundled locally in `vendor/three.js` (`node tools/vendor.mjs` regenerates it).
 
 **Controls:** LMB — rotate the view · wheel — zoom · RMB — pan.
 

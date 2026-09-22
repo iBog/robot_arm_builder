@@ -1,17 +1,17 @@
 # Деплой
 
-Приложение — статика: `index.html` + `src/css/*.css` + `src/js/*.js` + картинки `scr/`.
+Приложение — статика: `index.html` + `vendor/three.js` + `src/css/*.css` + `src/js/*.js` + картинки `scr/`.
 Ни сервера приложений, ни сборки для запуска нет; для публикации есть два способа.
 
 ## Способ 1 (рекомендуется): один файл
 
 ```bash
-node tools/bundle.mjs          # → dist/index.html (~270 КБ, ~90 КБ в gzip)
+node tools/bundle.mjs          # → dist/index.html (~1 МБ, ~270 КБ в gzip: three.js внутри)
 ```
 
 `tools/bundle.mjs` вшивает стили в `<style>` и склеивает `src/js/*.js` в один
-`<script type="module">` вместе с `import` three.js — получается ровно та страница,
-что работает и с `file://`. На хостинг едут:
+`<script type="module">`, а локальный `vendor/three.js` вшивает отдельным `<script>` —
+получается ровно та страница, что работает с `file://` и без сети. На хостинг едут:
 
 ```
 index.html            ← это dist/index.html, переименованный
@@ -26,7 +26,7 @@ robots.txt, sitemap.xml  (по желанию)
 
 ## Способ 2: как в репозитории
 
-Выложить `index.html`, `src/` и `scr/` как есть — без сборки. Работает на любом
+Выложить `index.html`, `vendor/`, `src/` и `scr/` как есть — без сборки. Работает на любом
 статическом хостинге (GitHub Pages в том числе), но страница делает ~50 запросов, а
 `Cache-Control` придётся продумать для `src/*` отдельно. Не выкладывайте `tools/`,
 `tests/`, `deploy/`, `.mcp.json`, `package.json`, `schema.json` без нужды.

@@ -20,6 +20,9 @@ const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 const idx = readIndex();
 if (!same(idx.scripts, listed('js', '.js'))) fail(`список SRC в index.html не совпадает с src/js:\n  в index.html: ${idx.scripts.join(', ')}\n  в каталоге:   ${listed('js', '.js').join(', ')}`);
 if (!same(idx.css, listed('css', '.css'))) fail(`стили в index.html не совпадают с src/css:\n  в index.html: ${idx.css.join(', ')}\n  в каталоге:   ${listed('css', '.css').join(', ')}`);
+/* страница работает без сети: библиотеки — только локальные (vendor/, tools/vendor.mjs) */
+for (const rel of idx.vendor) if (!fs.existsSync(path.join(root, rel))) fail(`${rel} подключён в index.html, но файла нет — node tools/vendor.mjs`);
+if (/<script[^>]+src="https?:|"https?:\/\/[^"]+\.m?js"|^import .* from 'https?:/m.test(idx.html)) fail('index.html тянет скрипт из сети — библиотеки должны лежать в vendor/');
 
 const tmp = path.join(os.tmpdir(), 'robo-arm-check.mjs');
 const nodeCheck = code => {

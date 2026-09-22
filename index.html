@@ -214,26 +214,17 @@
   </div>
 </div>
 
-<script type="importmap">
-{
-  "imports": {
-    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
-    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
-  }
-}
-</script>
+<script src="vendor/three.js"></script>
 
 <script type="module">
-/* Загрузчик. three.js — ES-модуль с CDN, поэтому импортируется здесь и отдаётся
-   в window; код приложения — обычные <script src> из src/js/*.js: их браузер
-   грузит и с file:// (ES-модули с диска Chrome блокирует). Это фрагменты одного
+/* Загрузчик. three.js — локальная копия vendor/three.js (tools/vendor.mjs): обычный
+   скрипт выше кладёт в window THREE и OrbitControls, сеть не нужна. Код приложения —
+   тоже обычные <script src> из src/js/*.js: их браузер грузит и с file://
+   (ES-модули с диска Chrome блокирует). Это фрагменты одного
    скрипта с общей областью видимости (top-level const/let/function видны из
    любого файла), порядок списка — порядок выполнения; код верхнего уровня видит
    только файлы выше себя. Новый файл — добавить в список; node tests/check.mjs
    сверяет его с каталогом. Сборка в один файл: node tools/bundle.mjs. */
-import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-Object.assign(window, { THREE, OrbitControls });
 const SRC = [
   'src/js/000-consts.js',
   'src/js/010-i18n.js',
