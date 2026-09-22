@@ -38,13 +38,15 @@ const TWIN_RECONNECT_MS = 3000;
 const TWIN_LOCK_MS = 2000;    // замок: столько после последнего действия рука остаётся за участником
 const TWIN_HELLO_MS = 1500;   // столько новичок ждёт ответа peer; без ответа комната его
 const TWIN_LOG_MAX = 60;
+const TWIN_POSE_CMDS = ['move_all', 'set_joint', 'gripper', 'home']; // при выключенном приёме — только с id
+const TWIN_IGNORED_LOG_MS = 2000; // «пропущено: приём выключен» в журнал не чаще
 
 const twin = {
   links: [],            // { kind: 'ws' | 'serial', name, send(text), close() }
   wsWanted: false, ws: null, wsTimer: null,
   send: true, recv: true,
   lastPose: null,       // строка позы, ушедшей в каналы (или принятой от руки/соседа)
-  lastSendAt: 0, renderAt: 0, lockRenderAt: 0,
+  lastSendAt: 0, renderAt: 0, lockRenderAt: 0, ignoredAt: -1e9,
   armState: null,       // последний state от руки: { angles, open, moving, homing, at }
   log: [],
   me: { peer: Math.random().toString(16).slice(2, 10), name: '' },
@@ -69,6 +71,7 @@ const twinPeersEl = document.getElementById('twinPeers');
 const twinAxesEl = document.getElementById('twinAxes');
 const twinLogEl = document.getElementById('twinLog');
 const twinLockHint = document.getElementById('twinLockHint');
+const btnTwinInfo = document.getElementById('btnTwinInfo');
 
 /* ---- оси: позные параметры цепочки по порядку → J1…Jn; раскрытие схвата — отдельно ---- */
 function twinAxes() {
@@ -397,6 +400,14 @@ function twinApply(msg, link) {
   const { type, id } = msg;
   if (msg.peer !== undefined && msg.peer === twin.me.peer) return; // своё эхо
   const fromPeer = msg.peer !== undefined;
+  /* приём выключен («принимать положение руки» — рука → 3D): не только state, но и команды
+     движения от контроллера (ручки, кнопки) — у них нет id. Запросы с id (MCP, скрипты ждут
+     ответа), свои кнопки (link === null), соседи (peer, по замку) и emergency_stop — как обычно */
+  if (!twin.recv && link && !fromPeer && id === undefined && TWIN_POSE_CMDS.includes(type)) {
+    const now = performance.now();
+    if (now - twin.ignoredAt > TWIN_IGNORED_LOG_MS) { twin.ignoredAt = now; twinLog('·', t('twinIgnored', type)); }
+    return;
+  }
   if (fromPeer && ['move_all', 'gripper', 'home', 'arm'].includes(type)) {
     if (!twinAccept(msg)) return; // руку держит другой
     twinRenderLock();
@@ -517,6 +528,8 @@ twinName.value = twin.me.name;
 if (!navigator.serial) document.getElementById('twinSerialRow').hidden = true;
 btnTwinWs.onclick = twinWsToggle;
 btnTwinSerial.onclick = twinSerialToggle;
+/* справка вкладки — в общем диалоге (showModal), а не постоянной плашкой: вкладке нужно место под журнал */
+btnTwinInfo.onclick = () => showModal(t('twinTitle'), t('twinNote'), [{ label: t('tutBtnOk'), cb: hideTutModal, primary: true }]);
 chkTwinSend.onchange = () => { twin.send = chkTwinSend.checked; twin.lastPose = null; };
 chkTwinRecv.onchange = () => { twin.recv = chkTwinRecv.checked; };
 twinName.onchange = () => {

@@ -152,15 +152,23 @@ const STR = {
                 ru: (items, qty) => `${items} поз. · ${qty} шт.` },
   /* --- Двойник --- */
   twinTitle:  { en: '🔗 Twin — real arm & external control', ru: '🔗 Двойник — железная рука и внешнее управление' },
-  twinNote:   { en: 'The page connects to the physical arm (ESP32 firmware over Wi-Fi, ws://192.168.4.1/ws) or to the hub '
-                  + '«node tools/twin-mcp.mjs» (ws://127.0.0.1:8765) that bridges the arm and lets an MCP agent or a script drive it. '
-                  + 'USB: Web Serial, one JSON per line. Every pose change goes out as move_all + gripper; incoming commands move the 3D arm. '
-                  + 'Several pages on one hub share one arm («node tools/twin-mcp.mjs --serve» hands the page out over the LAN): '
+  /* справка вкладки — в диалоге по кнопке (i) в шапке вкладки; абзацы через пустую строку */
+  twinInfo:   { en: 'About the Twin tab',           ru: 'Что такое «Двойник»' },
+  twinNote:   { en: 'The page connects to the physical arm: ESP32 firmware over Wi-Fi (ws://192.168.4.1/ws) or over USB '
+                  + '(Web Serial, one JSON per line) — or to the hub «node tools/twin-mcp.mjs» (ws://127.0.0.1:8765) that bridges '
+                  + 'the arm and lets an MCP agent or a script drive it.'
+                  + '\n\nEvery pose change goes out as move_all + gripper; incoming commands move the 3D arm.'
+                  + '\n\nCheckboxes: «send moves» — 3D → arm; «accept arm state» — arm → 3D. With accepting off, neither the arm state '
+                  + 'nor its knobs and buttons move the 3D arm; requests from MCP and scripts (with an id) and the emergency stop still work.'
+                  + '\n\nSeveral pages on one hub share one arm («node tools/twin-mcp.mjs --serve» hands the page out over the LAN): '
                   + 'whoever moves first holds it, others mirror and take over 2 s after the last action.',
-                ru: 'Страница подключается к железной руке (прошивка ESP32 по Wi-Fi, ws://192.168.4.1/ws) или к хабу '
-                  + '«node tools/twin-mcp.mjs» (ws://127.0.0.1:8765), который мостит руку и даёт управлять ею MCP-агенту или скрипту. '
-                  + 'USB: Web Serial, по одному JSON в строке. Каждое изменение позы уходит как move_all + gripper; входящие команды двигают 3D-руку. '
-                  + 'Несколько страниц на одном хабе делят одну руку («node tools/twin-mcp.mjs --serve» раздаёт страницу по локальной сети): '
+                ru: 'Страница подключается к железной руке: прошивка ESP32 по Wi-Fi (ws://192.168.4.1/ws) или по USB '
+                  + '(Web Serial, по одному JSON в строке) — либо к хабу «node tools/twin-mcp.mjs» (ws://127.0.0.1:8765), '
+                  + 'который мостит руку и даёт управлять ею MCP-агенту или скрипту.'
+                  + '\n\nКаждое изменение позы уходит как move_all + gripper; входящие команды двигают 3D-руку.'
+                  + '\n\nГалочки: «отправлять движения» — 3D → рука; «принимать положение руки» — рука → 3D. Приём выключен — '
+                  + 'ни положение руки, ни её ручки и кнопки 3D-руку не двигают; запросы MCP и скриптов (с id) и аварийный стоп работают.'
+                  + '\n\nНесколько страниц на одном хабе делят одну руку («node tools/twin-mcp.mjs --serve» раздаёт страницу по локальной сети): '
                   + 'кто первый начал двигать, тот держит её, остальные зеркалят и могут перехватить через 2 с после последнего действия.' },
   twinNameLbl:    { en: 'Your name:',                  ru: 'Ваше имя:' },
   twinGuest:      { en: id => `Guest-${id}`,           ru: id => `Гость-${id}` },
@@ -185,6 +193,7 @@ const STR = {
   twinLinked:     { en: name => `${name}: connected`,  ru: name => `${name}: подключено` },
   twinUnlinked:   { en: name => `${name}: closed`,     ru: name => `${name}: отключено` },
   twinWsError:    { en: url => `cannot reach ${url}`,  ru: url => `нет связи с ${url}` },
+  twinIgnored:    { en: type => `${type} ignored: accepting arm state is off`, ru: type => `${type} пропущен: приём положения руки выключен` },
   twinColPart:    { en: 'Part · parameter',            ru: 'Деталь · параметр' },
   twinColArm:     { en: 'Arm',                         ru: 'Рука' },
   twinGripperRow: { en: 'Gripper opening, %',          ru: 'Раскрытие схвата, %' },

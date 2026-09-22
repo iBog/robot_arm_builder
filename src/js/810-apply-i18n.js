@@ -54,7 +54,7 @@ function applyI18n() {
   document.getElementById('bomNote').textContent = t('bomNote');
   document.getElementById('cartTitle').textContent = t('cartTitle');
   document.getElementById('twinTitle').textContent = t('twinTitle');
-  document.getElementById('twinNote').textContent = t('twinNote');
+  btnTwinInfo.title = btnTwinInfo.ariaLabel = t('twinInfo');
   document.getElementById('twinSendLbl').textContent = t('twinSend');
   document.getElementById('twinRecvLbl').textContent = t('twinRecv');
   document.getElementById('twinNameLbl').textContent = t('twinNameLbl');

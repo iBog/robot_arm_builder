@@ -168,7 +168,9 @@ const hashStr = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) { 
     startChallenge(); setTask(2);
     setArm([{ type: 'yaw', angle: 0 }, { type: 'pitch', angle: 0 }, { type: 'link', length: 1.0 },
             { type: 'pitch', angle: 0 }, { type: 'link', length: 0.8 }, { type: 'pitch', angle: 0 }, { type: 'mill', speed: 0 }]);
-    const J = joints([0, 1, 3, 5]), mill = components[6]; let grp = chal.t3.group;
+    /* setArm() мимо журнала: рука с фрезой — точка отсчёта записи, иначе «Сбросить» соберёт исходную руку */
+    chal.startConfig = cleanConfig();
+    let J = joints([0, 1, 3, 5]), mill = components[6], grp = chal.t3.group;
     const ctr = () => mill._spin.getWorldPosition(new THREE.Vector3());
     const axis = () => mill._spin.localToWorld(new THREE.Vector3(0, 1, 0)).sub(ctr()).normalize();
     const alive = () => chal.t3.alive.reduce((a, b) => a + b, 0), total = alive();
@@ -182,7 +184,8 @@ const hashStr = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) { 
     mill.speed = 0; poseAt(new THREE.Vector3(0, 0.7, 0.25)); ticks(2); mill.speed = 50;
     sweepTo(new THREE.Vector3(0, 0.3, 0.25), 40);
     expect(chal.t3.offCut && !chal.done[2], 'пропил не посередине разделил чушку, но не засчитан');
-    resetTask(); grp = chal.t3.group;
+    /* рука пересобрана из startConfig — объекты компонентов новые, старые ссылки не использовать */
+    resetTask(); grp = chal.t3.group; J = joints([0, 1, 3, 5]); mill = components[6];
     mill.speed = 0; poseAt(new THREE.Vector3(0, 0.7, 0)); ticks(2);
     const a1 = alive(); sweepTo(new THREE.Vector3(0, 0.35, 0), 25);
     expect(a1 === alive(), 'без оборотов диск не режет');
@@ -636,6 +639,14 @@ const hashStr = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) { 
     twin.lastSendAt = 0; twin.recv = false;
     twinHandle('{"type":"state","angles":[8,8,8]}', fake);
     expect(components[0].angle === 5 && twin.armState.angles[0] === 8, 'приём выключен: состояние запомнено, рука не двигается');
+    twin.recv = true;
+    twin.recv = false;
+    twinHandle('{"type":"set_joint","joint":1,"angle":77}\n{"type":"move_all","angles":[66,66,66]}\n{"type":"gripper","open":11}', fake);
+    expect(components[0].angle === 5 && components[4].open === 90, 'приём выключен: команды движения от контроллера (без id) не двигают руку');
+    expect(/приём|accepting/.test(twinLogEl.textContent), 'пропуск виден в журнале');
+    twinHandle('{"type":"set_joint","id":"m1","joint":1,"angle":12}', fake);
+    expect(components[0].angle === 12, 'приём выключен: запрос с id (MCP, скрипт) выполняется');
+    twinApply({ type: 'set_joint', joint: 1, angle: 5 }, null); // своя кнопка (link === null) — всегда
     twin.recv = true;
     twinHandle('{"type":"state","source":"3d","angles":[9,9,9]}', fake);
     expect(components[0].angle === 5, 'state другой страницы (source 3d) не применяется');
