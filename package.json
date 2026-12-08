@@ -17,5 +17,5 @@
     "schema": "node tools/schema.mjs",
     "release": "node tools/release.mjs"
   },
-  "version": "1.7.0"
+  "version": "1.8.0"
 }
