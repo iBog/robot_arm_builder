@@ -3,6 +3,9 @@
   "private": true,
   "description": "Скрипты разработки. Приложение — index.html + src/ без сборки; node tools/bundle.mjs склеивает всё в один файл для деплоя.",
   "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "bundle": "node tools/bundle.mjs",
     "check": "node tests/check.mjs",

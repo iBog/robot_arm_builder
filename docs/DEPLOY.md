@@ -29,7 +29,8 @@ robots.txt, sitemap.xml  (по желанию)
 Выложить `index.html`, `vendor/`, `src/` и `scr/` как есть — без сборки. Работает на любом
 статическом хостинге (GitHub Pages в том числе), но страница делает ~50 запросов, а
 `Cache-Control` придётся продумать для `src/*` отдельно. Не выкладывайте `tools/`,
-`tests/`, `deploy/`, `.mcp.json`, `package.json`, `schema.json` без нужды.
+`tests/`, `deploy/`, `.mcp.json`, `package.json`, `schema.json` без нужды. Для GitHub Pages
+основной путь — Actions (см. ниже); этот способ — если сборка не нужна.
 
 ## nginx
 
@@ -63,13 +64,23 @@ server {
 
 ## GitHub Pages
 
-Отдельная ветка `gh-pages` с `index.html` (склейка) и `scr/` (папка `docs/` в этом
-репозитории занята документацией, для Pages её не используйте). `SHARE_BASE` вычисляется из адреса
-страницы, поэтому кнопка «Ссылка» на Pages даст ссылки на Pages. Статическая шапка
-`<head>` (`canonical`, `hreflang`, `og:url`, `og:image`) при этом по-прежнему указывает на
-`https://robot.experimentalui.com/` — так копия сама объявляет первоисточник и не создаёт
-дубликата в индексе. Если витриной должен стать Pages, правьте шапку и `SHARE_FALLBACK`
-согласованно (см. ниже).
+Pages собирается GitHub Actions: `.github/workflows/pages.yml` на push в `master`
+запускает `node tests/check.mjs`, `node tests/codec.test.mjs`, `node tests/twin.test.mjs`,
+`node tools/bundle.mjs`, кладёт `dist/index.html`, `scr/` и `robots.txt` в artifact и
+публикует его. В Settings → Pages → Build and deployment → Source выбран **GitHub Actions**;
+ветка `gh-pages` больше не нужна, `dist/` не коммитится. Артефакт содержит только
+`index.html`, `scr/` и `robots.txt`; `src/`, `tools/`, `tests/`, `docs/`, `package.json`,
+`schema.json` на Pages не попадают.
+
+`SHARE_BASE` вычисляется из адреса страницы, поэтому кнопка «Ссылка» на Pages даёт ссылки
+на Pages. Статическая шапка `<head>` (`canonical`, `hreflang`, `og:url`, `og:image`)
+по-прежнему указывает на `https://robot.experimentalui.com/` — Pages остаётся зеркалом и
+не создаёт дубликата в индексе; `robots.txt` на Pages закрывает индексацию. Если витриной
+должен стать Pages, правьте шапку и `SHARE_FALLBACK` согласованно (см. ниже).
+
+Ручной fallback без Actions: собрать `node tools/bundle.mjs`, положить `dist/index.html`,
+`scr/` и пустой `.nojekyll` в ветку `gh-pages`, выбрать её источником Pages. Это резервный
+путь; основной — Actions.
 
 ## Переезд на другой домен
 
@@ -90,6 +101,17 @@ curl -s -o /dev/null -w '%{http_code}\n' https://$D/tools/bundle.mjs # 404
 curl -s -o /dev/null -w '%{http_code}\n' https://$D/scr/screenshot.png  # 200
 ```
 
+Для Pages те же проверки без nginx-заголовков:
+
+```bash
+P=https://ibog.github.io/robot_arm_builder
+curl -s  $P/ | grep -c 'src/js/'       # 0 — бандл, а не исходники
+curl -s -o /dev/null -w '%{http_code}\n' $P/package.json              # 404
+curl -s -o /dev/null -w '%{http_code}\n' $P/tools/bundle.mjs          # 404
+curl -s -o /dev/null -w '%{http_code}\n' $P/scr/icon-180.png          # 200
+curl -s -o /dev/null -w '%{http_code}\n' $P/robots.txt                # 200
+```
+
 Скриншот главной в headless Chrome с продакшена — та же команда, что и для локального
 файла, только с `https://…` вместо `file://`.
 
@@ -107,3 +129,5 @@ curl -s -o /dev/null -w '%{http_code}\n' https://$D/scr/screenshot.png  # 200
 
 `tools/twin-mcp.mjs` (хаб двойника и MCP-сервер) — локальный инструмент: он запускается
 на машине пользователя рядом с браузером и железной рукой, см. [TWIN.md](TWIN.md).
+Actions-артефакт содержит только `index.html`, `scr/` и `robots.txt`; `src/`, `tools/`,
+`tests/`, `docs/`, `package.json`, `schema.json` на Pages не попадают.

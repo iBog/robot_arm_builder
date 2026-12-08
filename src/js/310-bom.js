@@ -111,7 +111,7 @@ function bomGroups() {
 /* ссылка «↗» на страницу товара, если у детали задан url */
 function partLink(key) {
   const url = PARTS[key].url;
-  return url ? ` <a class="plink" href="${url}" target="_blank" rel="noopener" title="${t('partLinkTip')}">↗</a>` : '';
+  return url ? ` <a class="plink" href="${url}" target="_blank" rel="noopener noreferrer" title="${t('partLinkTip')}">↗</a>` : '';
 }
 
 /* Ячейка названия: список замен, если они есть для этой детали */

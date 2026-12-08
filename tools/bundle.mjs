@@ -71,6 +71,8 @@ export function buildBundle() {
     out = out.replace(`<script src="${rel}"></script>`, () => '<script>\n' + js + '</script>');
   }
   out = out.replace(module, () => '<script type="module">\n' + code + '</script>');
+  const build = (process.env.BUILD_SHA || process.env.GITHUB_SHA || '').trim();
+  if (build) out = out.replace('</head>', `<meta name="build" content="${build.replace(/[^0-9a-f]/gi, '').slice(0, 40)}">\n</head>`);
   return out.replace(/^(<!DOCTYPE html>\n)/, '$1<!-- Собрано из index.html и src/ скриптом tools/bundle.mjs — правь исходники, не этот файл. -->\n');
 }
 
