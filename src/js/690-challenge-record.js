@@ -85,10 +85,11 @@ function rollbackLog(k) {
   if (!chal) return;
   stopReplay();
   chal.log.length = k;
-  chal.replay = { idx: -1, until: 0, cur: null, t0: 0, dur: 0 };
+  chal.replay = { idx: -1, until: 0, cur: null, t0: 0, dur: 0, instant: true }; // instant: журнал и HUD не перерисовывать на каждом шаге
   replayReset();
   let now = chal.lastNow;
-  for (let guard = 0; guard < 60000; guard++) {
+  /* шаг повтора — не дольше 300 + 900 мс движения и 500 мс паузы (~110 кадров), с запасом */
+  for (let guard = 0, max = (k + 2) * 200; guard < max; guard++) {
     const r = chal.replay, next = now + 16;
     /* шаг k-1 доигран и пауза после него выдержана — следующий тик взял бы запись k */
     if (r.idx >= k - 1 && !r.cur && next >= r.until) break;
@@ -130,7 +131,7 @@ function actionLabel(a) {
 }
 
 function renderLog() {
-  if (!chal) return;
+  if (!chal || chal.replay?.instant) return;
   document.getElementById('actTitle').textContent = t('logTitle');
   const bUndo = document.getElementById('btnActUndo'), bPlay = document.getElementById('btnActReplay');
   bUndo.textContent = t('logUndo');
@@ -151,6 +152,7 @@ function renderLog() {
       const back = document.createElement('button');
       back.className = 'act-back';
       back.title = t('logBack');
+      back.setAttribute('aria-label', t('logBack'));
       back.textContent = '↶';
       back.onclick = () => askRollback(i + 1);
       row.appendChild(back);

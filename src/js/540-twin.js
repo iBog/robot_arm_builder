@@ -40,13 +40,16 @@ const TWIN_HELLO_MS = 1500;   // столько новичок ждёт отве
 const TWIN_LOG_MAX = 60;
 const TWIN_POSE_CMDS = ['move_all', 'set_joint', 'gripper', 'home']; // при выключенном приёме — только с id
 const TWIN_IGNORED_LOG_MS = 2000; // «пропущено: приём выключен» в журнал не чаще
+const TWIN_BEAT_MS = 10000;   // «я здесь» соседям (peer без состава), если давно ничего не слали
+const TWIN_PEER_TTL_MS = 35000; // сосед молчит дольше — выбыл (обрыв без peer_left)
+const TWIN_REC_MERGE_MS = 1000; // режим заданий: движения двойника подряд — одна запись «поза»
 
 const twin = {
-  links: [],            // { kind: 'ws' | 'serial', name, send(text), close() }
-  wsWanted: false, ws: null, wsTimer: null,
+  links: [],            // { kind: 'ws' | 'serial', name, send(text), close(), pose } — pose: строка позы, ушедшей в канал (или принятой из него)
+  wsWanted: false, ws: null, wsLink: null, wsTimer: null,
   send: true, recv: true,
-  lastPose: null,       // строка позы, ушедшей в каналы (или принятой от руки/соседа)
-  lastSendAt: 0, renderAt: 0, lockRenderAt: 0, ignoredAt: -1e9,
+  lastSendAt: 0, renderAt: 0, lockRenderAt: 0, ignoredAt: -1e9, beatAt: 0,
+  rec: null, recAt: 0,  // последняя запись «поза» от двойника в журнале заданий (для склейки)
   armState: null,       // последний state от руки: { angles, open, moving, homing, at }
   log: [],
   me: { peer: Math.random().toString(16).slice(2, 10), name: '' },
@@ -184,6 +187,21 @@ function twinAccept(msg, now = performance.now()) {
   twinStopAnimation();
   return true;
 }
+/* поза принята из каналов: туда её не слать (kind — только каналы этого вида, иначе все) */
+function twinPoseSeen(kind) {
+  const key = JSON.stringify(twinPose());
+  for (const l of twin.links) if (!kind || l.kind === kind) l.pose = key;
+}
+function twinPoseReset() { for (const l of twin.links) l.pose = null; }
+/* соседи, молчащие дольше TWIN_PEER_TTL_MS (сокет оборвался без peer_left), выбывают */
+function twinPrunePeers(now) {
+  let gone = false;
+  for (const [peer, p] of twin.peers) if (now - p.at > TWIN_PEER_TTL_MS) {
+    twin.peers.delete(peer); gone = true;
+    if (twin.lock?.peer === peer) twin.lock = null;
+  }
+  if (gone) twinRenderLock(now);
+}
 function twinPeerSeen(msg) {
   if (!msg.peer || msg.peer === twin.me.peer) return;
   const known = twin.peers.get(msg.peer);
@@ -222,21 +240,18 @@ function twinAdopt(list) {
   twin.adopting = true;
   try {
     if (JSON.stringify(cfg) !== JSON.stringify(cleanConfig())) {
-      pushUndo();
-      components = cfg;
-      buildArm();
-      renderPanel();
+      withLog(() => { pushUndo(); components = cfg; buildArm(); renderPanel(); });
     }
     twin.lastArm = JSON.stringify(cleanConfig());
   } finally { twin.adopting = false; }
-  twin.lastPose = JSON.stringify(twinPose()); // поза пришла вместе с составом — не отправлять обратно
+  twinPoseSeen('ws'); // поза пришла вместе с составом — соседям не отправлять, своему USB — да
 }
 /* новичок дождался ответа peer (или нет): комната решена */
 function twinAdopted() {
   clearTimeout(twin.adoptTimer);
   twin.adoptTimer = null;
   twin.adopted = true;
-  twin.lastArm = null; twin.lastPose = null; // если состав свой — он и поза уйдут соседям
+  twin.lastArm = null; twinPoseReset(); // если состав свой — он и поза уйдут соседям
 }
 
 /* ---- язык интерфейса устройств: set_lang при подключении и при смене языка страницы.
@@ -254,10 +269,11 @@ function twinAddLink(link) {
   if (link.kind === 'ws') {
     /* представиться; соседи ответят peer со своим составом, без ответа комната наша */
     twin.adopted = false;
+    twin.beatAt = performance.now();
     clearTimeout(twin.adoptTimer);
     twin.adoptTimer = setTimeout(() => { twinAdopted(); twinArmChanged(false); twinTick(performance.now(), true); }, TWIN_HELLO_MS);
     twinReply(link, { type: 'hello', source: '3d', ...twinPeerFields() });
-  } else if (twin.send) { twin.lastPose = null; twinTick(performance.now(), true); } // железу — текущая поза целиком
+  } else if (twin.send) twinTick(performance.now(), true); // железу — текущая поза целиком (link.pose пуст)
 }
 function twinRemoveLink(link) {
   const k = twin.links.indexOf(link);
@@ -272,11 +288,14 @@ function twinRemoveLink(link) {
   }
   twinRenderStatus();
 }
-function twinBroadcast(obj, except) {
+/* source:'3d' — только для страниц: по USB не уходит (хаб — только WebSocket) */
+function twinBroadcast(obj, except, quiet) {
   const text = JSON.stringify(obj);
   let sent = 0;
-  for (const l of twin.links) if (l !== except) { try { l.send(text); sent++; } catch (e) { twinLog('!', e.message); } }
-  if (sent) twinLog('→', text);
+  for (const l of twin.links) if (l !== except && !(obj.source === '3d' && l.kind === 'serial')) {
+    try { l.send(text); sent++; } catch (e) { twinLog('!', e.message); }
+  }
+  if (sent && !quiet) twinLog('→', text);
   return sent;
 }
 function twinReply(link, obj) {
@@ -286,28 +305,39 @@ function twinReply(link, obj) {
 
 /* WebSocket: кнопка-тумблер; пока «хочу подключение», обрыв переподключается сам */
 function twinWsConnect() {
+  twinWsDrop();
   const url = twinUrl.value.trim() || TWIN_DEFAULT_URL;
   try { localStorage.setItem(TWIN_URL_KEY, url); } catch { /* file:// без хранилища */ }
   let ws;
   try { ws = new WebSocket(url); } catch (e) { twinLog('!', e.message); twin.wsWanted = false; twinRenderStatus(); return; }
-  twin.ws = ws;
   const link = { kind: 'ws', name: 'WebSocket', send: text => ws.send(text), close: () => ws.close() };
+  twin.ws = ws; twin.wsLink = link;
   ws.onopen = () => twinAddLink(link);
   ws.onmessage = e => twinHandle(String(e.data), link);
   ws.onerror = () => twinLog('!', t('twinWsError', url));
   ws.onclose = () => {
+    if (twin.ws !== ws) return; // старый сокет (уже снят twinWsDrop) не переподключается
     twinRemoveLink(link);
-    if (twin.ws === ws) twin.ws = null;
+    twin.ws = twin.wsLink = null;
     if (twin.wsWanted) twin.wsTimer = setTimeout(twinWsConnect, TWIN_RECONNECT_MS);
     twinRenderStatus();
   };
   twinRenderStatus();
 }
+/* снять текущий сокет сразу: обработчики отвязаны, канал убран — его поздний onclose
+   не поставит второе переподключение рядом с новым сокетом */
+function twinWsDrop() {
+  const ws = twin.ws, link = twin.wsLink;
+  clearTimeout(twin.wsTimer);
+  if (!ws) return;
+  twin.ws = twin.wsLink = null;
+  ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null;
+  try { ws.close(); } catch { /* уже закрыт */ }
+  if (link) twinRemoveLink(link);
+}
 function twinWsToggle() {
   twin.wsWanted = !twin.wsWanted;
-  clearTimeout(twin.wsTimer);
-  if (twin.wsWanted) twinWsConnect();
-  else if (twin.ws) twin.ws.close();
+  if (twin.wsWanted) twinWsConnect(); else twinWsDrop();
   twinRenderStatus();
 }
 
@@ -324,19 +354,26 @@ async function twinSerialToggle() {
     await port.open({ baudRate });
   } catch (e) { twinLog('!', e.message); return; }
   const enc = new TextEncoder(), writer = port.writable.getWriter();
-  let reader = null, closing = false;
+  let reader = null, closing = false, loop = null;
   const link = {
     kind: 'serial', name: 'USB',
-    send: text => writer.write(enc.encode(text + '\n')),
+    /* запись асинхронная: ошибка (кабель выдернут) — в журнал, а не в unhandled rejection */
+    send: text => { writer.write(enc.encode(text + '\n')).catch(e => { if (!closing) twinLog('!', e.message); }); },
+    /* port.close() не закрывает порт, пока потоки заблокированы: cancel → дождаться
+       цикла чтения → releaseLock обоих → close */
     close: async () => {
+      if (closing) return;
       closing = true;
       try { await reader?.cancel(); } catch { /* уже закрыт */ }
-      try { writer.releaseLock(); await port.close(); } catch { /* уже закрыт */ }
+      await loop;
+      try { reader?.releaseLock(); } catch { /* уже отпущен */ }
+      try { writer.releaseLock(); } catch { /* уже отпущен */ }
+      try { await port.close(); } catch (e) { twinLog('!', e.message); }
       twinRemoveLink(link);
     },
   };
   twinAddLink(link);
-  (async () => {
+  loop = (async () => {
     const dec = new TextDecoder();
     let buf = '';
     try {
@@ -350,7 +387,7 @@ async function twinSerialToggle() {
         for (const line of lines) if (line.trim()) twinHandle(line, link);
       }
     } catch (e) { if (!closing) twinLog('!', e.message); }
-    if (!closing) link.close();
+    if (!closing) link.close(); // не await: close() ждёт этот цикл
   })();
 }
 
@@ -363,12 +400,41 @@ function twinHandle(text, link) {
     let msg;
     try { msg = JSON.parse(s); } catch { twinLog('?', s.slice(0, 120)); continue; }
     twinLog('←', s.length > 200 ? s.slice(0, 200) + '…' : s);
-    try { twinApply(msg, link); } catch (e) { twinLog('!', e.message); if (msg?.id !== undefined) twinReply(link, { type: 'error', id: msg.id, message: e.message }); }
+    try { twinApply(msg, link); } catch (e) {
+      twinLog('!', e.message);
+      if (msg?.id !== undefined) twinReply(link, { type: 'error', source: '3d', id: msg.id, message: e.message });
+    }
   }
+}
+
+/* режим заданий: движение от двойника — запись «поза» (как у IK); поток поз подряд
+   (сосед тянет слайдер, state руки) склеивается в одну запись, пока пауза < TWIN_REC_MERGE_MS */
+function twinRecordPose(start) {
+  const items = [];
+  for (const x of start) if (x.c[x.key] !== undefined && x.c[x.key] !== x.from) items.push({ i: x.i, type: x.c.type, key: x.key, from: x.from, to: x.c[x.key] });
+  if (!items.length) return;
+  const now = performance.now(), last = chal.log[chal.log.length - 1];
+  if (last && last === twin.rec && now - twin.recAt < TWIN_REC_MERGE_MS) {
+    for (const it of items) {
+      const old = last.items.find(y => y.i === it.i && y.key === it.key);
+      if (old) old.to = it.to; else last.items.push(it);
+    }
+    renderLog();
+  } else {
+    twin.rec = { kind: 'pose', items };
+    recordAction(twin.rec);
+  }
+  twin.recAt = now;
 }
 
 function twinSetAxes(angles, open) {
   const axes = twinAxes();
+  const g0 = twinGripper();
+  const start = chal && !chal.replay
+    ? [...axes.map(a => ({ c: a.c, i: a.i, p: a.p })),
+       ...(g0 ? [{ c: g0, i: components.indexOf(g0), p: TYPES[g0.type].params.find(q => q.key === 'open') }] : [])]
+        .map(x => ({ ...x, key: x.p.key, from: x.c[x.p.key] ?? x.p.def }))
+    : null;
   if (Array.isArray(angles)) axes.forEach((a, k) => {
     const v = angles[k];
     if (typeof v !== 'number' || !isFinite(v)) return;
@@ -381,6 +447,7 @@ function twinSetAxes(angles, open) {
     setParamChecked(g, 'open', Math.min(p.max, Math.max(p.min, open)));
     syncSlider(g, 'open');
   }
+  if (start) twinRecordPose(start);
   invalidate();
 }
 function twinHome() {
@@ -408,24 +475,24 @@ function twinApply(msg, link) {
     if (now - twin.ignoredAt > TWIN_IGNORED_LOG_MS) { twin.ignoredAt = now; twinLog('·', t('twinIgnored', type)); }
     return;
   }
+  if (fromPeer && type !== 'peer_left') twinPeerSeen(msg); // любое сообщение соседа — он жив
   if (fromPeer && ['move_all', 'gripper', 'home', 'arm'].includes(type)) {
     if (!twinAccept(msg)) return; // руку держит другой
     twinRenderLock();
   } else if (['move_all', 'set_joint', 'gripper', 'home', 'ik', 'emergency_stop'].includes(type)) twinStopAnimation();
   switch (type) {
-    case 'move_all': twinSetAxes(msg.angles, msg.open); if (fromPeer) twin.lastPose = JSON.stringify(twinPose()); break;
+    case 'move_all': twinSetAxes(msg.angles, msg.open); break;
     case 'set_joint': {
       const axes = twinAxes(), a = axes[(msg.joint | 0) - 1];
       if (!a) throw new Error(`no joint ${msg.joint} (have ${axes.length})`);
       const angles = axes.map(() => null); angles[(msg.joint | 0) - 1] = +msg.angle;
       twinSetAxes(angles); break;
     }
-    case 'gripper': twinSetAxes(null, +msg.open); if (fromPeer) twin.lastPose = JSON.stringify(twinPose()); break;
+    case 'gripper': twinSetAxes(null, +msg.open); break;
     case 'home': {
       if (link === null && !twinClaim()) break; // своя кнопка при чужом замке
       twinHome();
-      if (fromPeer) twin.lastPose = JSON.stringify(twinPose());
-      else twinBroadcast(msg, link); // хоуминг нужен и железу, если оно на другом канале
+      if (!fromPeer) twinBroadcast(msg, link); // хоуминг нужен и железу, если оно на другом канале
       break;
     }
     case 'emergency_stop': twinBroadcast(msg, link); break;
@@ -444,10 +511,7 @@ function twinApply(msg, link) {
     case 'get_arm': twinReply(link, { type: 'arm', source: '3d', ...(id !== undefined ? { id } : {}), components: cleanConfig() }); break;
     case 'set_arm': {
       const cfg = validateConfig(clone(msg.components));
-      pushUndo();
-      components = cfg;
-      buildArm();
-      renderPanel();
+      withLog(() => { pushUndo(); components = cfg; buildArm(); renderPanel(); });
       twinReply(link, { type: 'arm', source: '3d', ...(id !== undefined ? { id } : {}), components: cleanConfig() });
       break;
     }
@@ -484,14 +548,20 @@ function twinApply(msg, link) {
       twin.armState = { angles: msg.angles, open: msg.open ?? msg.gripper, moving: !!msg.moving, homing: !!msg.homing, at: performance.now() };
       if (twin.recv && performance.now() - twin.lastSendAt > TWIN_IDLE_MS) {
         twinSetAxes(msg.angles, twin.armState.open);
-        twin.lastPose = JSON.stringify(twinPose()); // принятое не отправляется обратно
+        twinPoseSeen(); // положение руки — не команда: обратно и в другие каналы не уходит
       }
       break;
     }
     case 'set_lang': break; // для экранов устройств; язык страницы — свой переключатель
-    case 'error': break; // уже в журнале
-    default: throw new Error(`unknown type "${type}"`);
+    case 'error': case 'ik_result': break; // уже в журнале; чужие ответы (другая страница через хаб) — не нам
+    default:
+      if (msg.source === '3d') break; // ответ другой страницы неизвестного нам вида — молча
+      throw new Error(`unknown type "${type}"`);
   }
+  /* команда движения с id (MCP, скрипт) — ответ свежим состоянием: отправитель знает, что она применена */
+  if (link && id !== undefined && TWIN_POSE_CMDS.includes(type)) twinReply(link, twinStateMessage(id));
+  /* поза соседа: соседям (WebSocket) обратно не слать, своему USB — переслать */
+  if (fromPeer && ['move_all', 'gripper', 'home'].includes(type)) twinPoseSeen('ws');
 }
 
 /* ---- кадр: поза изменилась → move_all (+ gripper) во все каналы, с троттлингом; замок ---- */
@@ -499,17 +569,31 @@ function twinTick(now, force) {
   if (twin.lock && (now - twin.lockRenderAt > 100 || now >= twin.lock.until)) twinRenderLock(now);
   if (twin.links.length && twin.send && twin.adopted) {
     const pose = twinPose(), key = JSON.stringify(pose);
-    if (key !== twin.lastPose && (force || now - twin.lastSendAt >= TWIN_SEND_MS)) {
-      if (twinLockOther(now)) twin.lastPose = key; // чужой замок: панель заблокирована, принятое уже наше
-      else {
-        twinClaim(now);
-        const prev = twin.lastPose ? JSON.parse(twin.lastPose) : null;
-        if (!prev || JSON.stringify(prev.angles) !== JSON.stringify(pose.angles)) twinBroadcast({ type: 'move_all', angles: pose.angles, ...twinPeerFields() });
-        if (pose.open != null && (!prev || prev.open !== pose.open)) twinBroadcast({ type: 'gripper', open: pose.open, ...twinPeerFields() });
-        twin.lastPose = key;
-        twin.lastSendAt = now;
+    const due = twin.links.filter(l => l.pose !== key); // у каждого канала своя «последняя поза»: принятое из канала туда не возвращается
+    if (due.length && (force || now - twin.lastSendAt >= TWIN_SEND_MS)) {
+      const other = twinLockOther(now);
+      if (!other && due.some(l => l.kind === 'ws')) twinClaim(now);
+      const logged = new Set();
+      for (const l of due) {
+        const prev = l.pose ? JSON.parse(l.pose) : null;
+        l.pose = key;
+        if (other && l.kind === 'ws') continue; // чужой замок: соседям своё не шлём, принятое уже их
+        const out = [];
+        if (!prev || JSON.stringify(prev.angles) !== JSON.stringify(pose.angles)) out.push({ type: 'move_all', angles: pose.angles, ...twinPeerFields() });
+        if (pose.open != null && (!prev || prev.open !== pose.open)) out.push({ type: 'gripper', open: pose.open, ...twinPeerFields() });
+        for (const m of out) {
+          const text = JSON.stringify(m);
+          try { l.send(text); twin.lastSendAt = now; if (l.kind === 'ws') twin.beatAt = now; } catch (e) { twinLog('!', e.message); continue; }
+          if (!logged.has(text)) { logged.add(text); twinLog('→', text); }
+        }
       }
     }
+  }
+  /* соседи: «я здесь» раз в TWIN_BEAT_MS (молча, без состава) и выбывание молчащих */
+  if (twin.peers.size && now - twin.beatAt > TWIN_BEAT_MS) {
+    twin.beatAt = now;
+    twinBroadcast({ type: 'peer', source: '3d', ...twinPeerFields() }, null, true);
+    twinPrunePeers(now);
   }
   if (document.getElementById('twinarea').classList.contains('active') && now - twin.renderAt > 200) {
     twin.renderAt = now;
@@ -530,7 +614,7 @@ btnTwinWs.onclick = twinWsToggle;
 btnTwinSerial.onclick = twinSerialToggle;
 /* справка вкладки — в общем диалоге (showModal), а не постоянной плашкой: вкладке нужно место под журнал */
 btnTwinInfo.onclick = () => showModal(t('twinTitle'), t('twinNote'), [{ label: t('tutBtnOk'), cb: hideTutModal, primary: true }]);
-chkTwinSend.onchange = () => { twin.send = chkTwinSend.checked; twin.lastPose = null; };
+chkTwinSend.onchange = () => { twin.send = chkTwinSend.checked; twinPoseReset(); };
 chkTwinRecv.onchange = () => { twin.recv = chkTwinRecv.checked; };
 twinName.onchange = () => {
   twin.me.name = twinName.value.trim().slice(0, 24) || t('twinGuest', twin.me.peer.slice(0, 4));

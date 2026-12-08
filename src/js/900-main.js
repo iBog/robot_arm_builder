@@ -56,7 +56,8 @@ renderer.setAnimationLoop((now) => {
   if (chal) challengeTick(now);
   twinTick(now); // поза → двойник (только при изменении, с троттлингом)
   const moved = controls.update(); // true, пока камера движется (в том числе затухание)
-  if (chkFit.checked && cameraAutoExpand()) invalidate();
+  /* вписывание — только когда что-то менялось: в простое обходить руку каждый кадр незачем */
+  if (chkFit.checked && (live || moved || renderPending > 0) && cameraAutoExpand()) invalidate();
   if (!live && !moved && renderPending <= 0) return; // ничего не изменилось — кадр пропускаем
   if (renderPending > 0) renderPending--;
   if (ikOn && !ikDrag && !ikMiss) armTip(ikGizmo.position); // мишень следует за концом руки

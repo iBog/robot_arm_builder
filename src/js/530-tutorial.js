@@ -75,7 +75,7 @@ function showTutStep(msgOverride) {
     btn.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
   }
   const name = tr(TYPES[type].label);
-  tutHint.innerHTML = `<span class="tut-exit" title="${t('tutExitTip')}">✕</span>`
+  tutHint.innerHTML = `<button type="button" class="tut-exit" title="${t('tutExitTip')}" aria-label="${t('tutExitTip')}">✕</button>`
     + `<span class="tut-step">${t('tutStepTitle', tutStep + 1, TUTORIAL.length)}</span><div></div>`;
   tutHint.lastChild.textContent = msgOverride ?? `${tr(TUT_FLAVOR[tutStep])} ${t('tutPress', name)}`;
   tutHint.querySelector('.tut-exit').onclick = cancelTutorial;

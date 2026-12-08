@@ -328,10 +328,19 @@ function makeZone(c, holder, attachY) {
   holder.add(zone);
 }
 
-function buildArm() {
-  armRoot.clear();
+/* очистка группы с освобождением GPU-ресурсов: каждая сборка создаёт свои геометрии и материалы */
+function disposeGroup(g) {
+  g.traverse(o => {
+    o.geometry?.dispose();
+    if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => m.dispose());
+  });
+  g.clear();
+}
+
+function buildArm(quiet = false) {
+  disposeGroup(armRoot);
   pivots = [];
-  capsFrame = null; // капсулы столкновений пересчитать
+  capsFrame = null; capsPool.length = 0; // капсулы столкновений пересчитать, старые меши отпустить
 
   /* Неподвижное основание: цилиндр; в стиле «Гладкий» — квадратный фланец с отверстиями + тумба */
   const base = new THREE.Group();
@@ -613,12 +622,17 @@ function buildArm() {
     }
   }
   tipNode = parent; tipY = attachY;
+  invalidate();
+  if (!quiet) armRebuilt(); // quiet — проба габарита из applyParamChecked: производные виды после выбора значения
+}
+
+/* производные от состава: виды, BOM, двойник, повторная проверка цели IK */
+function armRebuilt() {
   if (ikMiss) queueMicrotask(ikRetry); // рука перестроена — цель проверить заново (после renderPanel)
   updateJSONView();
   updateURDFView();
   updateBOM();
   twinArmChanged(); // состав — соседним страницам двойника (только если изменился)
-  invalidate();
   if (components.length) startHint.hidden = true; // рука уже не пуста
 }
 

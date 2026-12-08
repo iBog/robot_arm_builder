@@ -127,3 +127,20 @@ function renderPanel() {
     compList.appendChild(card);
   });
 }
+
+/* Блокировки панели (повтор записи — body.replaying, чужой замок двойника — body.twinLocked):
+   CSS гасит указатель, а inert — ещё и клавиатуру (Tab, стрелки на слайдере, Enter), иначе
+   изменения проходили бы мимо журнала и замка. Классы ставят разные модули — следим за body. */
+const PANEL_LOCKS = {
+  replaying: ['addRow', 'components', 'genRow', 'chalActions', 'btnUndo'],
+  twinLocked: ['addRow', 'components', 'genRow', 'btnApply', 'btnUndo', 'btnTwinHome'],
+};
+function syncPanelLocks() {
+  const locked = new Set();
+  for (const [cls, ids] of Object.entries(PANEL_LOCKS)) if (document.body.classList.contains(cls)) ids.forEach(id => locked.add(id));
+  for (const id of new Set(Object.values(PANEL_LOCKS).flat())) {
+    const el = document.getElementById(id);
+    if (el && el.inert !== locked.has(id)) el.inert = locked.has(id);
+  }
+}
+new MutationObserver(syncPanelLocks).observe(document.body, { attributes: true, attributeFilter: ['class'] });

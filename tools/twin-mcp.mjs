@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* Хаб двойника + MCP-сервер: node tools/twin-mcp.mjs [--port 8765] [--arm ws://192.168.4.1/ws] [--serve] [--host 0.0.0.0]
+/* Хаб двойника + MCP-сервер: node tools/twin-mcp.mjs [--port 8765] [--arm ws://192.168.4.1/ws] [--serve] [--host 0.0.0.0] [--origin http://a,http://b]
    Без зависимостей (WebSocket-сервер и MCP по stdio написаны здесь же).
 
    1. WebSocket-хаб на 127.0.0.1:PORT — к нему подключается страница (вкладка «Двойник»,
@@ -35,6 +35,13 @@ const PORT = +opt('--port', 8765);
 const ARM_URL = opt('--arm', null);
 const SERVE = args.includes('--serve');
 const HOST = opt('--host', SERVE ? '0.0.0.0' : '127.0.0.1');
+/* --origin a,b: ещё разрешённые Origin страниц (кроме file://, своего хоста и loopback); '*' — любые */
+/* публичный сайт проекта (SHARE_FALLBACK в src/js/000-consts.js) пускается всегда: страница оттуда подключается к локальному хабу */
+const ORIGINS = ['https://robot.experimentalui.com', ...(opt('--origin', '') || '').split(',').map(s => s.trim()).filter(Boolean)];
+const MAX_MSG = 1 << 20;          // кадр / собранное сообщение больше — закрыть с кодом 1009
+const MAX_BACKLOG = 4 << 20;      // клиент не успевает читать (столько в очереди на запись) — отключить
+const PING_MS = 15000;            // ping клиентам; не ответил pong до следующего — сокет мёртв
+const MCP_ID = 'hub-mcp-';        // id запросов MCP: ответы на них дальше хаба не идут
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const VERSION = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
 const logErr = (...a) => process.stderr.write(a.join(' ') + '\n');
@@ -55,9 +62,11 @@ function servePage(req, res) {
   }
   const m = /^\/scr\/([\w.-]+)$/.exec(url.pathname); // og-картинка и иконка из <head>
   const file = m && path.join(root, 'scr', m[1]);
-  if (file && fs.existsSync(file)) {
+  let isFile = false;
+  try { isFile = !!file && fs.statSync(file).isFile(); } catch { /* нет файла */ }
+  if (isFile) {
     res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream' });
-    fs.createReadStream(file).pipe(res); return;
+    fs.createReadStream(file).on('error', () => res.destroy()).pipe(res); return;
   }
   res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('not found');
 }
@@ -69,8 +78,8 @@ const waiters = new Map(); // id → resolve: ответы страниц на �
 function wsAccept(key) {
   return crypto.createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
 }
-function wsFrame(text, opcode = 1) {
-  const payload = Buffer.from(text, 'utf8');
+function wsFrame(data, opcode = 1) {
+  const payload = Buffer.isBuffer(data) ? data : Buffer.from(data, 'utf8');
   const n = payload.length;
   let head;
   if (n < 126) head = Buffer.from([0x80 | opcode, n]);
@@ -78,7 +87,13 @@ function wsFrame(text, opcode = 1) {
   else { head = Buffer.alloc(10); head[0] = 0x80 | opcode; head[1] = 127; head.writeBigUInt64BE(BigInt(n), 2); }
   return Buffer.concat([head, payload]);
 }
-/* разбор входящего буфера: вызывает onText для каждого целого текстового кадра */
+/* закрыть с кодом (1009 — сообщение слишком большое) */
+function wsClose(sock, code) {
+  const p = Buffer.alloc(2); p.writeUInt16BE(code, 0);
+  sock.end(wsFrame(p, 8));
+}
+/* разбор входящего буфера: вызывает onText для каждого целого текстового кадра;
+   кадр или собранное из фрагментов сообщение больше MAX_MSG — закрытие 1009, буфер не растёт */
 function wsParse(sock, state, onText) {
   for (;;) {
     const b = state.buf;
@@ -87,17 +102,33 @@ function wsParse(sock, state, onText) {
     let len = b[1] & 0x7f, off = 2;
     if (len === 126) { if (b.length < 4) return; len = b.readUInt16BE(2); off = 4; }
     else if (len === 127) { if (b.length < 10) return; len = Number(b.readBigUInt64BE(2)); off = 10; }
+    if (len > MAX_MSG || state.frag.length + len > MAX_MSG) { state.buf = Buffer.alloc(0); state.closed = true; wsClose(sock, 1009); return; }
     if (masked) off += 4;
     if (b.length < off + len) return;
     let payload = b.subarray(off, off + len);
     if (masked) { const m = b.subarray(off - 4, off); payload = Buffer.from(payload.map((x, i) => x ^ m[i & 3])); }
     state.buf = b.subarray(off + len);
-    if (op === 8) { sock.end(wsFrame('', 8)); return; }
-    if (op === 9) { sock.write(wsFrame(payload.toString(), 10)); continue; }
+    if (op === 8) { state.closed = true; sock.end(wsFrame('', 8)); return; }
+    if (op === 9) { sock.write(wsFrame(payload, 10)); continue; }
     if (op === 10) continue;
     if (op === 0 || !fin) { state.frag += payload.toString('utf8'); if (fin) { onText(state.frag); state.frag = ''; } continue; }
     if (op === 1) onText(payload.toString('utf8'));
   }
+}
+
+/* Origin страницы: file:// и «null» (страница с диска), без Origin (скрипты, node), loopback
+   (локальный сервер разработки), свой хост — если он IP или localhost (доменное имя здесь —
+   признак DNS rebinding), и --origin. Иначе любой открытый в браузере сайт мог бы
+   подключиться к ws://127.0.0.1:8765 и двигать железную руку. */
+const isIpHost = h => /^(\d{1,3}\.){3}\d{1,3}$|^\[[0-9a-f:.]+\]$|^localhost$/i.test(h);
+function originOk(req) {
+  const o = req.headers.origin;
+  if (!o || o === 'null' || o.startsWith('file:') || ORIGINS.includes('*') || ORIGINS.includes(o)) return true;
+  try {
+    const u = new URL(o);
+    if (['localhost', '127.0.0.1', '[::1]'].includes(u.hostname)) return true;
+    return u.host === req.headers.host && isIpHost(u.hostname);
+  } catch { return false; }
 }
 
 const server = http.createServer((req, res) => {
@@ -105,15 +136,33 @@ const server = http.createServer((req, res) => {
   else { res.writeHead(426, { 'Content-Type': 'text/plain' }); res.end('Robo-Arm twin hub: WebSocket only (start with --serve to get the page)'); }
 });
 server.on('upgrade', (req, sock) => {
+  sock.on('error', () => {});
   const key = req.headers['sec-websocket-key'];
   if (!key || !/websocket/i.test(req.headers.upgrade || '')) { sock.destroy(); return; }
+  if (!originOk(req)) {
+    logErr(`rejected origin ${req.headers.origin} (allow with --origin)`);
+    sock.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n'); return;
+  }
   sock.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
     + `Sec-WebSocket-Accept: ${wsAccept(key)}\r\n\r\n`);
-  const client = { sock, peer: null, name: null, send: text => sock.write(wsFrame(text)) };
-  const state = { buf: Buffer.alloc(0), frag: '' };
+  const state = { buf: Buffer.alloc(0), frag: '', alive: true, closed: false };
+  const client = {
+    sock, state, peer: null, name: null,
+    /* медленный клиент не копит очередь хаба без конца: больше MAX_BACKLOG — отключить */
+    send: text => {
+      if (sock.destroyed) return;
+      if (sock.writableLength > MAX_BACKLOG) { logErr('page too slow, dropped'); sock.destroy(); return; }
+      sock.write(wsFrame(text));
+    },
+  };
   pages.add(client);
   logErr(`page connected (${pages.size})`);
-  sock.on('data', chunk => { state.buf = Buffer.concat([state.buf, chunk]); wsParse(sock, state, text => onPageMessage(text, client)); });
+  sock.on('data', chunk => {
+    if (state.closed) return;
+    state.alive = true;
+    state.buf = state.buf.length ? Buffer.concat([state.buf, chunk]) : chunk;
+    wsParse(sock, state, text => onPageMessage(text, client));
+  });
   const bye = () => {
     if (!pages.delete(client)) return;
     logErr(`page disconnected (${pages.size})${client.name ? `: ${client.name}` : ''}`);
@@ -122,16 +171,26 @@ server.on('upgrade', (req, sock) => {
   };
   sock.on('close', bye); sock.on('error', bye); sock.on('end', bye);
 });
+/* ping раз в PING_MS: кто с прошлого раза ничего не прислал (и pong тоже) — обрыв без FIN
+   (уснувший ноутбук, ушедший Wi-Fi); destroy → bye → peer_left остальным */
+setInterval(() => {
+  for (const c of pages) {
+    if (!c.state.alive) { c.sock.destroy(); continue; }
+    c.state.alive = false;
+    if (!c.sock.destroyed) c.sock.write(wsFrame('', 9));
+  }
+}, PING_MS).unref();
 
-/* сообщение от клиента хаба: ответ на запрос MCP (по id), остальным клиентам (страницам,
-   скриптам) — как есть, железу — всё, кроме сообщений страниц (source:'3d') */
+/* сообщение от клиента хаба: ответ на запрос MCP (по id) — только MCP; остальное другим
+   клиентам (страницам, скриптам) как есть, железу — всё, кроме сообщений страниц (source:'3d') */
 function onPageMessage(text, client) {
   let msg = null;
   try { msg = JSON.parse(text); } catch { /* не JSON — пусть уйдёт как есть */ }
-  if (msg?.id !== undefined && waiters.has(msg.id)) { waiters.get(msg.id)(msg); waiters.delete(msg.id); }
+  if (msg?.id !== undefined && waiters.has(msg.id)) { const w = waiters.get(msg.id); waiters.delete(msg.id); w(msg); return; }
+  if (typeof msg?.id === 'string' && msg.id.startsWith(MCP_ID)) return; // поздний ответ второй страницы на тот же запрос
   if (typeof msg?.peer === 'string') { client.peer = msg.peer; if (msg.name) client.name = String(msg.name); }
   for (const p of pages) if (p !== client) p.send(text);
-  if (arm && arm.readyState === 1 && msg?.source !== '3d') arm.send(text);
+  if (msg?.source !== '3d') toArm(text);
   if (!mcpMode) process.stdout.write(text + '\n');
 }
 function toPages(obj) {
@@ -139,14 +198,27 @@ function toPages(obj) {
   for (const p of pages) p.send(text);
   return pages.size;
 }
+function toArm(data) {
+  if (arm && arm.readyState === 1) arm.send(typeof data === 'string' ? data : JSON.stringify(data));
+}
 
 /* ---------- мост к железной руке (--arm): клиент WebSocket, переподключение ---------- */
 let arm = null;
+if (ARM_URL) { // ошибку адреса или старого node — сразу и понятно, а не исключением в цикле переподключения
+  if (typeof WebSocket !== 'function') { logErr('--arm needs Node.js 22+ (global WebSocket)'); process.exit(1); }
+  try { if (!/^wss?:$/.test(new URL(ARM_URL).protocol)) throw new Error('expected ws:// or wss://'); }
+  catch (e) { logErr(`--arm ${ARM_URL}: ${e.message}`); process.exit(1); }
+}
 function connectArm() {
   if (!ARM_URL) return;
-  arm = new WebSocket(ARM_URL);
+  try { arm = new WebSocket(ARM_URL); } catch (e) { logErr(`arm: ${e.message}, retry in 3 s`); setTimeout(connectArm, 3000); return; }
   arm.onopen = () => logErr(`arm connected: ${ARM_URL}`);
-  arm.onmessage = e => toPages(JSON.parse(String(e.data)));
+  /* как есть: отладочные строки прошивки (не JSON) страница покажет в журнале с «?» */
+  arm.onmessage = e => {
+    const text = String(e.data);
+    for (const p of pages) p.send(text);
+    if (!mcpMode) process.stdout.write(text + '\n');
+  };
   arm.onerror = () => {};
   arm.onclose = () => { logErr('arm disconnected, retry in 3 s'); setTimeout(connectArm, 3000); };
 }
@@ -156,15 +228,26 @@ let seq = 0;
 function ask(obj, timeout = 3000) {
   return new Promise((resolve, reject) => {
     if (!pages.size) { reject(new Error('no page connected: open index.html, tab "Twin", connect to ws://127.0.0.1:' + PORT)); return; }
-    const id = `mcp${++seq}`;
-    const timer = setTimeout(() => { waiters.delete(id); reject(new Error('page did not answer in time')); }, timeout);
-    waiters.set(id, msg => { clearTimeout(timer); resolve(msg); });
+    const id = `${MCP_ID}${++seq}`;
+    const timer = setTimeout(() => { waiters.delete(id); reject(Object.assign(new Error('page did not answer in time'), { timeout: true })); }, timeout);
+    waiters.set(id, msg => { clearTimeout(timer); if (msg?.type === 'error') reject(new Error(`page: ${msg.message}`)); else resolve(msg); });
     toPages({ ...obj, id });
   });
 }
-async function command(obj) {  // команда без ответа → затем состояние
-  toPages(obj);
-  await new Promise(r => setTimeout(r, 120));
+/* команда движения уходит с id: страница применяет её и при выключенном приёме и отвечает
+   свежим state. Не ответила (старая страница, скрипт) — спросить состояние отдельно.
+   home и emergency_stop — ещё и железу напрямую: страница пересылает их другим своим
+   каналам, но не обратно в хаб */
+const POSE_CMDS = new Set(['move_all', 'set_joint', 'gripper', 'home']);
+async function command(obj) {
+  if (obj.type === 'home' || obj.type === 'emergency_stop') toArm(obj);
+  if (!POSE_CMDS.has(obj.type)) {
+    toPages(obj);
+    await new Promise(r => setTimeout(r, 120));
+    return ask({ type: 'get_state' });
+  }
+  try { const r = await ask(obj, 1500); if (r?.type === 'state') return r; }
+  catch (e) { if (!e.timeout) throw e; }
   return ask({ type: 'get_state' });
 }
 
@@ -237,5 +320,9 @@ readline.createInterface({ input: process.stdin, terminal: false }).on('line', l
   const s = line.trim();
   if (!s) return;
   if (mcpMode) { let req; try { req = JSON.parse(s); } catch { return; } onRpc(req); }
-  else if (!toPages(JSON.parse(s))) logErr('no page connected');
+  else {
+    let obj;
+    try { obj = JSON.parse(s); } catch (e) { logErr(`not JSON: ${e.message}`); return; } // опечатка в терминале не роняет хаб
+    if (!toPages(obj)) logErr('no page connected');
+  }
 }).on('close', () => { if (mcpMode) process.exit(0); });

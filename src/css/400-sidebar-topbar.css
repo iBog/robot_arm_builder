@@ -40,14 +40,14 @@
   background: var(--panel);
   padding: 8px 10px;
   border-bottom: 1px solid var(--border);
-  display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+  display: flex; flex-wrap: wrap; gap: 5px; align-items: center;
 }
 /* кнопки узкие: двенадцать типов должны укладываться в одну строку на десктопе */
 #addRow button {
   background: var(--panel2); color: var(--text);
   border: 1px solid var(--border); border-radius: 7px;
-  padding: 6px 9px; cursor: pointer; font-size: 12.5px;
-  display: inline-flex; align-items: center; gap: 5px;
+  padding: 6px 6px; cursor: pointer; font-size: 12px;
+  display: inline-flex; align-items: center; gap: 4px;
 }
 .ico { flex: none; display: inline-block; vertical-align: -3px; }
 #addRow button:hover { filter: brightness(1.25); }

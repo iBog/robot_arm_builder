@@ -15,7 +15,7 @@ const chkFit = document.getElementById('chkFit');
 function syncFitToggle() {
   document.getElementById('fitToggle').classList.toggle('on', chkFit.checked);
 }
-chkFit.onchange = syncFitToggle;
+chkFit.onchange = () => { syncFitToggle(); invalidate(); };
 
 /* ---- Сворачиваемая панель Parts/JSON/BOM ---- */
 const btnPanel = document.getElementById('btnPanel');
@@ -62,6 +62,9 @@ let lastAnimNow = 0;
 function animateArm(now) {
   const dt = lastAnimNow ? Math.min(0.05, Math.max(0, (now - lastAnimNow) / 1000)) : 0;
   lastAnimNow = now;
+  /* шаг всех осей сразу; пол проверяется один раз на кадр, а поиск предела —
+     только если рука ушла под пол (тогда по осям, как раньше) */
+  const steps = [];
   components.forEach((c, i) => {
     const params = TYPES[c.type].params.filter(p => !p.build); // габариты не анимируются
     if (!params.length) return;
@@ -75,18 +78,29 @@ function animateArm(now) {
       const amp = (max - p.min) * 0.25;
       const speed = 0.5 + ((i * 2 + j) % 4) * 0.22;
       a.phase += speed * dt * a.dir;
-      const v = Math.min(max, Math.max(p.min, a.base + amp * Math.sin(a.phase + i * 1.3 + j * 2.1)));
       /* в 3D идёт точное значение — квантование до шага слайдера дёргало
          дальние звенья цепочки; округляем только подпись */
-      const acc = applyParamChecked(c, p.key, v);
-      if (acc !== v) {
-        /* упёрлись в пол: колебание продолжается от принятого значения в обратную сторону */
-        a.base += acc - v;
-        a.dir = -a.dir;
-      }
-      const s = c._sliders?.[p.key];
-      if (s) { s.slider.value = acc; s.val.textContent = quantParam(acc, p); }
+      const v = Math.min(max, Math.max(p.min, a.base + amp * Math.sin(a.phase + i * 1.3 + j * 2.1)));
+      steps.push({ c, p, a, v, old: c[p.key] ?? v });
     }
   });
+  const floor = Math.min(-0.005, armMinY() - 1e-4);
+  for (const s of steps) { s.c[s.p.key] = s.v; applyParam3D(s.c, s.p.key); }
+  if (armMinY() < floor) {
+    for (const s of steps) { s.c[s.p.key] = s.old; applyParam3D(s.c, s.p.key); }
+    for (const s of steps) {
+      const acc = applyParamChecked(s.c, s.p.key, s.v);
+      if (acc !== s.v) {
+        /* упёрлись в пол: колебание продолжается от принятого значения в обратную сторону */
+        s.a.base += acc - s.v;
+        s.a.dir = -s.a.dir;
+        s.v = acc;
+      }
+    }
+  }
+  for (const { c, p, v } of steps) {
+    const s = c._sliders?.[p.key];
+    if (s) { s.slider.value = v; s.val.textContent = quantParam(v, p); }
+  }
   if (now - lastJsonSync > 300) { lastJsonSync = now; updateJSONView(); }
 }

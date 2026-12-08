@@ -100,7 +100,7 @@ function completeTask() {
 }
 
 function renderChalHUD() {
-  if (!chal) return;
+  if (!chal || chal.replay?.instant) return; // мгновенный откат (rollbackLog) перерисует в конце
   renderChalButton();
   document.getElementById('chalTitle').textContent = t('chalTitle');
   document.getElementById('chalMin').title = t('chalMin');
@@ -108,7 +108,8 @@ function renderChalHUD() {
   const tasks = document.getElementById('chalTasks');
   tasks.innerHTML = '';
   for (let i = 0; i < 3; i++) {
-    const row = document.createElement('div');
+    const row = document.createElement(i !== chal.task ? 'button' : 'div'); // кнопка — чтобы перейти и с клавиатуры
+    if (i !== chal.task) row.type = 'button';
     row.className = 'chal-task' + (i === chal.task ? ' cur' : '') + (chal.done[i] ? ' done' : '');
     row.innerHTML = `<span>${chal.done[i] ? '✅' : i === chal.task ? '▶' : '○'}</span>`
       + `<span>${i + 1}. ${t('chalTask' + (i + 1))}</span>`;
@@ -179,7 +180,7 @@ function challengeTick(now) {
   else if (chal.task === 1) tickDrill();
   else tickMill();
   tickPush();
-  if (now - chal.lastHud > 200) { chal.lastHud = now; renderChalStatus(); }
+  if (now - chal.lastHud > 200 && !chal.replay?.instant) { chal.lastHud = now; renderChalStatus(); }
 }
 
 btnChal.onclick = () => (chal ? setChalCollapsed(!chalCollapsed) : startChallenge());

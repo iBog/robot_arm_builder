@@ -8,14 +8,6 @@ for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) CU
 
 function clone(o) { return JSON.parse(JSON.stringify(o)); }
 
-function disposeGroup(g) {
-  g.traverse(o => {
-    o.geometry?.dispose();
-    if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => m.dispose());
-  });
-  g.clear();
-}
-
 function insideBox(p, min, max) {
   return p.x >= min.x && p.x <= max.x && p.y >= min.y && p.y <= max.y && p.z >= min.z && p.z <= max.z;
 }

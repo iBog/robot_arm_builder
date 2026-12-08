@@ -43,7 +43,7 @@ function ikSetMiss(target, residual) {
   ikGizmo.material.color.setHex(IK_COLOR.miss);
   ikGizmo.position.copy(target);
   ikLine.visible = true;
-  ikHint.innerHTML = `<span class="tut-exit" title="${t('ikMissTip')}">✕</span>${t('ikMiss', residual.toFixed(2))}`;
+  ikHint.innerHTML = `<button type="button" class="tut-exit" title="${t('ikMissTip')}" aria-label="${t('ikMissTip')}">✕</button>${t('ikMiss', residual.toFixed(2))}`;
   ikHint.querySelector('.tut-exit').onclick = ikClearMiss;
   ikHint.hidden = false;
   invalidate();
@@ -183,13 +183,21 @@ renderer.domElement.addEventListener('pointermove', e => {
   ikPointerNDC(e);
   if (!ikRay.ray.intersectPlane(ikPlane, _ikTarget)) return;
   ikGizmo.position.copy(_ikTarget); // мишень там, куда тянут; рука догоняет, насколько может
+  invalidate();
+  /* решение — раз в кадр: мышь шлёт pointermove чаще (120 Гц и выше), а ikSolve дорогой */
+  if (!ikDrag.raf) ikDrag.raf = requestAnimationFrame(ikDragSolve);
+});
+function ikDragSolve() {
+  if (!ikDrag?.raf) return;
+  ikDrag.raf = 0;
   const res = ikSolve(_ikTarget);
   ikGizmo.material.color.setHex(res > IK_TOL ? IK_COLOR.miss : IK_COLOR.ok);
   ikLine.visible = res > IK_TOL;
   updateJSONView();
-});
+}
 function ikDragEnd(e) {
   if (!ikDrag) return;
+  if (ikDrag.raf) { cancelAnimationFrame(ikDrag.raf); ikDragSolve(); } // последнее положение мишени
   const d = ikDrag;
   ikDrag = null;
   controls.enabled = true;

@@ -36,12 +36,12 @@ function armCapsules(skip) {
   if (key === null || key !== capsFrame) { capsCache = buildCapsules(); capsFrame = key; }
   return skip.size ? capsCache.filter(c => !c.anc.some(a => skip.has(a))) : capsCache;
 }
+/* объекты капсул переиспользуются между кадрами (пул по порядку обхода) — без аллокаций в кадре */
+const capsPool = [];
 function buildCapsules() {
   const caps = [];
   armRoot.traverseVisible(o => {
     if (!o.isMesh || o.userData.decorative || !o.geometry?.parameters) return;
-    const anc = [];
-    for (let p = o.parent; p && p !== armRoot; p = p.parent) anc.push(p);
     const g = o.geometry, p = g.parameters;
     let ax = 1, half = 0, r;
     if (g.type === 'CylinderGeometry' || g.type === 'ConeGeometry') {
@@ -54,12 +54,18 @@ function buildCapsules() {
       half = Math.max(0, d[ax] / 2 - r);
     } else if (g.type === 'SphereGeometry') r = p.radius;
     else return;
-    const a = new THREE.Vector3(), b = new THREE.Vector3();
-    a.setComponent(ax, -half); b.setComponent(ax, half);
+    const cap = capsPool[caps.length] ??= { a: new THREE.Vector3(), b: new THREE.Vector3(), r: 0, anc: [], mesh: null };
+    if (cap.mesh !== o) { // предки меша неизменны до следующей сборки
+      cap.mesh = o; cap.anc.length = 0;
+      for (let q = o.parent; q && q !== armRoot; q = q.parent) cap.anc.push(q);
+    }
+    const { a, b } = cap;
+    a.set(0, 0, 0).setComponent(ax, -half); b.set(0, 0, 0).setComponent(ax, half);
     o.localToWorld(a); o.localToWorld(b);
     /* радиус масштабируется поперечными осями (звено растянуто только вдоль оси) */
     const el = o.matrixWorld.elements, sc = [Math.hypot(el[0], el[1], el[2]), Math.hypot(el[4], el[5], el[6]), Math.hypot(el[8], el[9], el[10])];
-    caps.push({ a, b, r: r * Math.max(...sc.filter((_, i) => i !== ax)), anc });
+    cap.r = r * Math.max(...sc.filter((_, i) => i !== ax));
+    caps.push(cap);
   });
   return caps;
 }
@@ -80,9 +86,9 @@ function pushObjects() {
   for (const h of chal.holdables) {
     if (chal.held?.h === h || taskFrozen(h)) continue;
     const skip = new Set();
-    for (const c of components) {
-      const pv = pivots[components.indexOf(c)];
-      if (!pv) continue;
+    components.forEach((c, i) => {
+      const pv = pivots[i];
+      if (!pv) return;
       if (c.type === 'gripper') {
         /* предмет между пальцами — их не считаем, иначе они выталкивали бы его при смыкании */
         const lp = graspPoint(h, pv);
@@ -90,7 +96,7 @@ function pushObjects() {
             && lp.y > 0.1 && lp.y < 0.7) skip.add(pv); // сомкнутые пальцы предмет толкают
       }
       if (c.type === 'mill' && c._millCutting && c._spin) skip.add(c._spin); // режущий диск не толкает
-    }
+    });
     const seg = objSegment(h);
     let moved = false;
     for (const cap of armCapsules(skip)) {
