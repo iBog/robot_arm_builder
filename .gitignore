@@ -2,3 +2,4 @@ CLAUDE.md
 tests/out/
 deploy/
 dist/
+/.idea/
